@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.0.0](https://github.com/miyankooo/SocialShortcuts/compare/v2.2.0...v3.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* the addon's own whisper tab is gone. Whisper in New Tab now sets the game's New Whispers option, so it applies to every whisper. The focus and target of target frames no longer take shortcuts.
+
+### Features
+
+* shortcuts work on Recent Allies, community rosters, community applicants and Battle.net names in chat ([42d15e1](https://github.com/miyankooo/SocialShortcuts/commit/42d15e1530249f5c515c123997b9c03fd6cf3b1a))
+* Whisper opens the game's own chat box through a player link, so chat stays untainted ([42d15e1](https://github.com/miyankooo/SocialShortcuts/commit/42d15e1530249f5c515c123997b9c03fd6cf3b1a))
+
+
+### Bug Fixes
+
+* Invite on a Battle.net friend with several game accounts reaches their WoW character in this game ([42d15e1](https://github.com/miyankooo/SocialShortcuts/commit/42d15e1530249f5c515c123997b9c03fd6cf3b1a))
+* the secret guard asks canaccessvalue, so a secret name never reaches a comparison ([42d15e1](https://github.com/miyankooo/SocialShortcuts/commit/42d15e1530249f5c515c123997b9c03fd6cf3b1a))
+
 ## [2.2.0](https://github.com/miyankooo/SocialShortcuts/compare/v2.1.0...v2.2.0) (2026-11-24)
 
 
