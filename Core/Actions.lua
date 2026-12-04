@@ -13,16 +13,6 @@ function ns.AddFriend(unit)
   end
 end
 
--- A Whisper click on a name in chat moves the whisper to its own tab, the call Blizzard's Move to Whisper Window
--- menu entry makes (UnitPopupPopoutChatButtonMixin), and opens the box in that tab. Blizzard offers the entry only
--- while no tab is open for the player, and so does the shortcut: Blizzard's own click has then already opened the
--- box, in that tab when the name was clicked there.
-function ns.WhisperInTab(name, chatFrame)
-  if FCFManager_GetNumDedicatedFrames("WHISPER", name) > 0 then return end
-
-  ChatFrameUtil.SendTell(name, FCF_OpenTemporaryWindow("WHISPER", name, chatFrame, true))
-end
-
 -- Invite asks to join instead, like Blizzard's own menu entry turns into Request to Join Group while you
 -- are alone and the player is in a group (UnitPopupButtons.lua). Where the caller knows the player's group,
 -- as a unit frame or a Group Finder listing does, the request goes out inside the click. A name in chat or a
@@ -103,35 +93,86 @@ local function Invite(name, grouped)
   C_PartyInfo.InviteUnit(name)
 end
 
--- Each action makes the call Blizzard's own buttons make, so the addon never writes chat state itself.
--- The friends list and the unit menu whisper through SendTell (Camelot/FriendsFrame.lua,
--- UnitPopupSharedButtonMixins.lua), which opens the chat box ready to whisper. Invite is Blizzard's one menu
--- entry that reads Invite, Suggest Invite or Request to Join Group by situation (UnitPopupUtils.lua,
+-- Each action makes the call Blizzard's own buttons make, and none runs Blizzard's chat functions, so the addon
+-- never writes chat state. Whisper never runs here: the cover hands its click to Blizzard's own player link
+-- (Core/Whisper.lua), so a Whisper click that reaches a frame found no player to whisper. Invite is Blizzard's
+-- one menu entry that reads Invite, Suggest Invite or Request to Join Group by situation (UnitPopupUtils.lua,
 -- TryInvite). Invites also offer to convert a full party to a raid. A name alone cannot be befriended, so Add
 -- WoW Friend says where it works.
 function ns.RunAction(action, name, grouped)
   if not name then return end
 
-  if action == "whisper" then
-    ChatFrameUtil.SendTell(name)
-  elseif action == "invite" then
+  if action == "invite" then
     Invite(name, grouped)
   elseif action == "friend" then
-    UIErrorsFrame:AddExternalErrorMessage(ADD_WOW_FRIEND .. " works on the target and focus frames.")
+    UIErrorsFrame:AddExternalErrorMessage(ADD_WOW_FRIEND .. " works on the target frame.")
+  end
+end
+
+-- A Battle.net friend may have several game accounts active (such as the desktop app and a WoW client, or two
+-- WoW clients), so pick an online WoW account in this game project, preferring the player's own faction.
+local function FindBNetGameAccount(accountIndex)
+  if not accountIndex then return nil end
+  local num = C_BattleNet.GetFriendNumGameAccounts(accountIndex)
+  if num > 1 then
+    local playerFaction = UnitFactionGroup("player")
+    local fallback
+    for i = 1, num do
+      local game = C_BattleNet.GetFriendGameAccountInfo(accountIndex, i)
+      if game and game.playerGuid and game.gameAccountID and game.wowProjectID == WOW_PROJECT_ID then
+        if game.factionName == playerFaction then return game end
+        fallback = fallback or game
+      end
+    end
+    if fallback then return fallback end
+  end
+
+  local info = C_BattleNet.GetFriendAccountInfo(accountIndex)
+  local game = info and info.gameAccountInfo
+  if game and game.playerGuid and game.gameAccountID then return game end
+end
+
+-- Calls C_BattleNet.InviteFriend and BNRequestInviteFriend directly rather than FriendsFrame_InviteOrRequestToJoin,
+-- so a full party reports through UIErrorsFrame without touching chat or HelpTip, and Invite Asks to Join applies
+-- to Battle.net friends too.
+local function InviteBNetGame(game)
+  if not game or not game.playerGuid or not game.gameAccountID then return end
+
+  if CanOnlySuggest() and C_PartyInfo.IsPartyFull() then
+    UIErrorsFrame:AddExternalErrorMessage(ERR_GROUP_FULL)
+    return
+  end
+
+  if ns.AsksToJoin() and GetDisplayedInviteType(game.playerGuid) == "REQUEST_INVITE" then
+    BNRequestInviteFriend(game.gameAccountID)
+  else
+    C_BattleNet.InviteFriend(game.gameAccountID)
   end
 end
 
 -- Battle.net friends need the account APIs, because a name-based action cannot reach an account that is
--- not on a character of this realm right now. Add WoW Friend does nothing here: they are already a friend.
--- Invite there asks to join on its own when the friend is in a group (FriendsFrame_InviteOrRequestToJoin).
+-- not on a character of this realm right now. Whisper goes through the cover's Battle.net link, and Add WoW
+-- Friend does nothing here: they are already a friend.
 function ns.RunBNetAction(action, accountIndex)
-  local info = C_BattleNet.GetFriendAccountInfo(accountIndex)
-  if not info then return end
+  if action ~= "invite" then return end
 
-  local game = info.gameAccountInfo
-  if action == "whisper" then
-    ChatFrameUtil.SendBNetTell(info.accountName)
-  elseif action == "invite" and game and game.playerGuid and game.gameAccountID then
-    FriendsFrame_InviteOrRequestToJoin(game.playerGuid, game.gameAccountID)
+  InviteBNetGame(FindBNetGameAccount(accountIndex))
+end
+
+-- Battle.net links in chat and Battle.net community rows identify a player by account ID rather than a friends
+-- list index. Resolve through the friends list first so multi-account friends pick their active WoW character.
+function ns.RunBNetAccountAction(action, bnetAccountID)
+  if not bnetAccountID then return end
+
+  if action == "invite" then
+    local friendIndex = BNGetFriendIndex(bnetAccountID)
+    if friendIndex then
+      InviteBNetGame(FindBNetGameAccount(friendIndex))
+      return
+    end
+    local info = C_BattleNet.GetAccountInfoByID(bnetAccountID)
+    InviteBNetGame(info and info.gameAccountInfo)
+  elseif action == "friend" and not BNIsFriend(bnetAccountID) then
+    UIErrorsFrame:AddExternalErrorMessage(ADD_WOW_FRIEND .. " works on the target frame.")
   end
 end

@@ -3,15 +3,29 @@ local _, ns = ...
 local dropdowns = {}
 local checkboxes = {}
 
--- Each option changes one action, so its row sits in that action's section.
+-- Whisper in New Tab is the game's own New Whispers option (Blizzard_SettingsDefinitions_Frame/Social.lua):
+-- set to New Tab, Blizzard opens a tab for a player at the first whisper to or from them, in its own code
+-- (FloatingChatFrameManager_OnEvent), so the tab carries no taint. The row reads and writes that option, and
+-- Both, which opens the tab too, reads as on. The write is a plain C_CVar call, as ns.FreeCommandKey's is.
+local WHISPER_MODE_CVAR = "whisperMode"
+
+-- Each option changes one action, so its row sits in that action's section. get and set read and write it.
 local options = {
   whisper = {
-    key = "whisperTab", label = "Whisper in New Tab",
-    help = "Whisper on a name in chat opens a tab for that player and moves your whispers with them into it.",
+    label = "Whisper in New Tab",
+    help = "Each new conversation opens in its own chat tab. This is the game's " .. WHISPER_MODE .. " option in "
+      .. SOCIAL_LABEL .. " set to " .. CONVERSATION_MODE_POPOUT .. ", so it applies to every whisper.",
+    get = function()
+      local mode = C_CVar.GetCVar(WHISPER_MODE_CVAR)
+      return mode == "popout" or mode == "popout_and_inline"
+    end,
+    set = function(checked) C_CVar.SetCVar(WHISPER_MODE_CVAR, checked and "popout" or "inline") end,
   },
   invite = {
-    key = "askToJoin", label = "Invite Asks to Join",
+    label = "Invite Asks to Join",
     help = "While you're not in a group, inviting a player who is already in one asks to join their group instead.",
+    get = function() return ns.db.askToJoin end,
+    set = function(checked) ns.db.askToJoin = checked end,
   },
 }
 
@@ -182,17 +196,23 @@ local function AddOptionRow(panel, above, option)
 
   local checkbox = CreateFrame("CheckButton", nil, row, "SettingsCheckboxTemplate")
   checkbox:SetPoint("LEFT", row, "CENTER", CONTROL_X, 0)
-  checkbox:Init(ns.db[option.key], function() fillTooltip(SettingsTooltip) end)
+  checkbox:Init(option.get(), function() fillTooltip(SettingsTooltip) end)
   checkbox:RegisterCallback(SettingsCheckboxMixin.Event.OnValueChanged, function(_, checked)
-    ns.db[option.key] = checked
+    option.set(checked)
   end, row)
-  checkboxes[option.key] = checkbox
+  checkboxes[checkbox] = option
   return row
 end
 
+-- A game option can change in Blizzard's own settings while the page is closed, so every open reads them again.
+local function RefreshCheckboxes()
+  for checkbox, option in pairs(checkboxes) do checkbox:SetValue(option.get()) end
+end
+
+-- Defaults restores the addon's own settings and leaves the game's New Whispers option as it is.
 local function RestoreDefaults()
   for key, value in pairs(ns.defaults) do ns.db[key] = value end
-  for key, checkbox in pairs(checkboxes) do checkbox:SetValue(ns.db[key]) end
+  RefreshCheckboxes()
   local note = ns.FreeCommandKey()
   if note then ns.Print(note) end
   RefreshDropdowns()
@@ -206,6 +226,7 @@ EventUtil.ContinueOnPlayerLogin(function()
     local option = options[action.key]
     if option then above = AddOptionRow(panel, above, option) end
   end
+  panel:SetScript("OnShow", RefreshCheckboxes)
   RegisterPanel(panel)
 end)
 

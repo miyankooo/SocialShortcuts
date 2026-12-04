@@ -31,10 +31,13 @@ local knownTokens = tInvert(ns.modifierOrder)
 -- The verb completes the welcome line. Invite comes last, so its Invite Asks to Join option sits right
 -- below it in the settings.
 ns.actions = {
-  { key = "whisper", label = WHISPER, verb = "whisper", help = "Open a whisper to the clicked player." },
+  {
+    key = "whisper", label = WHISPER, verb = "whisper",
+    help = "Open the chat box ready to whisper the clicked player.",
+  },
   {
     key = "friend", label = ADD_WOW_FRIEND, verb = "add as a WoW Friend",
-    help = "Send your target or focus a WoW Friend request. The game asks you to confirm it.",
+    help = "Send your target a WoW Friend request. The game asks you to confirm it.",
   },
   {
     key = "invite", label = PARTY_INVITE, verb = "invite",
@@ -49,7 +52,6 @@ ns.defaults = {
   whisper = isMac and "ALT" or "CTRL",
   invite = isMac and "META" or "ALT",
   friend = isMac and "CTRL" or "NONE",
-  whisperTab = true,
   askToJoin = true,
 }
 
@@ -81,15 +83,14 @@ function ns.FreeCommandKey()
 end
 
 -- A few secrets outlive the chat lockdown: chat lines kept from restricted content, and unit names under
--- identity restrictions. issecretvalue is declared SecretArguments = "AllowedWhenUntainted"; whether the
--- flag makes it raise for addon code is unsettled, since Blizzard's own chat filter wrapper calls
--- canaccessvalue under captured addon taint (ChatFrameFilters.lua). pcall answers right either way,
--- because a raise means secret, and nil never reaches the predicate.
+-- identity restrictions. canaccessvalue is declared SecretArguments = "AllowedWhenUntainted", so addon code
+-- can raise on it, and pcall reads a raise as not accessible. Its argument is not nilable, and == on a
+-- secret raises too, so type() answers nil first.
 function ns.CanAccess(value)
-  if value == nil then return true end
+  if type(value) == "nil" then return true end
 
-  local ok, secret = pcall(issecretvalue, value)
-  return ok and not secret
+  local ok, accessible = pcall(canaccessvalue, value)
+  return ok and accessible == true
 end
 
 -- Modules read this lazily, so it is safe that it stays empty until ADDON_LOADED.
@@ -128,10 +129,11 @@ function ns.AssignModifier(actionKey, token)
   ns.db[actionKey] = token
 end
 
--- The action bound to the modifier held right now, before any restriction is asked.
+-- The action bound to the modifier held right now, before any restriction is asked. Command is skipped while
+-- macOS still turns Command-left-click into a right click, so the whisper cover never steals a right click.
 function ns.HeldAction()
   local held = HeldModifier()
-  if not held then return nil end
+  if not held or (held == "META" and not ns.IsCommandFree()) then return nil end
 
   for _, action in ipairs(ns.actions) do
     if ns.db[action.key] == held then return action.key end
@@ -153,16 +155,40 @@ function ns.PickAction()
   return action
 end
 
+-- An action the saved settings have no key for gets its starting key, or else the first key no other action
+-- holds, so one key never runs two actions.
+local function FreeKey(db, actionKey)
+  local held = {}
+  for _, action in ipairs(ns.actions) do
+    if action.key ~= actionKey and db[action.key] then held[db[action.key]] = true end
+  end
+
+  local preferred = ns.defaults[actionKey]
+  if preferred == "NONE" or not held[preferred] then return preferred end
+  for _, token in ipairs(ns.modifierOrder) do
+    if token ~= "NONE" and not held[token] then return token end
+  end
+  return "NONE"
+end
+
 -- Earlier versions offered keys this one does not (Shift, the Windows key), so a saved key that is no longer
--- offered is unbound instead of staying bound with a blank dropdown. An option the saved settings predate
--- gets its default.
+-- offered is unbound instead of staying bound with a blank dropdown. A setting this version no longer keeps,
+-- such as 2.2.0's own Whisper in New Tab, is dropped, and an option the saved settings predate gets its
+-- default. Clearing a field during pairs is allowed.
 local function LoadSettings()
   local firstRun = type(SocialShortcutsDB) ~= "table"
   if firstRun then SocialShortcutsDB = CopyTable(ns.defaults) end
   local db = SocialShortcutsDB
 
+  for key in pairs(db) do
+    if ns.defaults[key] == nil then db[key] = nil end
+  end
   for _, action in ipairs(ns.actions) do
-    if not knownTokens[db[action.key]] then db[action.key] = "NONE" end
+    local token = db[action.key]
+    if token ~= nil and not knownTokens[token] then db[action.key] = "NONE" end
+  end
+  for _, action in ipairs(ns.actions) do
+    if db[action.key] == nil then db[action.key] = FreeKey(db, action.key) end
   end
   for key, value in pairs(ns.defaults) do
     if db[key] == nil then db[key] = value end

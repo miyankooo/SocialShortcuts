@@ -10,26 +10,44 @@ local function HookScriptOnce(frame, script, handler)
   frame:HookScript(script, handler)
 end
 
+local function AccessibleName(value)
+  if ns.CanAccess(value) and type(value) == "string" and value ~= "" then return value end
+end
+
+-- Battle.net friends and WoW Friends (Title friends) share the Battle.net account structure. When a WoW Friend
+-- has a character whisper target (ChatFrameUtil.GetCharacterWhisperTargetIfTitleFriend), whisper their character
+-- directly; otherwise use their Battle.net account link.
+local function BNetWhisperTarget(info)
+  if not info or not info.bnetAccountID or not ns.CanAccess(info.bnetAccountID) then return nil end
+
+  if info.friendLevel == Enum.BattleNetFriendLevel.Title then
+    local target = AccessibleName(C_BattleNet.GetDefaultTitleWhisperTarget(info.bnetAccountID))
+    if target then return target end
+  end
+  local name = AccessibleName(BNet_GetBNetAccountName(info))
+  if name then return name, info.bnetAccountID end
+end
+
 -- Chat name links --------------------------------------------------------------------------------
 
 -- Every text that shows a player link calls SetItemRef with the click (ChatFrame.lua,
 -- CommunitiesChatFrame.xml), and Blizzard's handler runs first and cannot be cancelled: CHATLINK (Shift)
--- inserts the name or runs a /who, any other left click opens a whisper box (ItemRefHandlers.lua). The
--- post-hook runs the shortcut after it: Whisper moves that whisper to its own tab while Whisper in New Tab is
--- on, and an Invite or Add WoW Friend click leaves the box open.
+-- inserts the name or runs a /who, any other left click opens a whisper box (ItemRefHandlers.lua,
+-- ItemRefHandlersShared.lua). That box is the Whisper shortcut, there and on the cover's link
+-- (Core/Whisper.lua). The post-hook runs Invite or Add WoW Friend after it and leaves the box open: closing
+-- it from addon code would taint it.
 local function PlayerNameFromLink(link)
   local name = link:match("^player:([^:]+)") or link:match("^playerCommunity:([^:]+)")
   if name and name ~= "" then return name end
 end
 
-local function OnItemRef(link, _, button, chatFrame)
-  if button ~= "LeftButton" then return end
+local function BNetAccountFromLink(link)
+  local id = link:match("^BNplayer:[^:]+:(%d+)") or link:match("^BNplayerCommunity:[^:]+:(%d+)")
+  return id and tonumber(id)
+end
 
-  -- A Whisper click keeps Blizzard's own whisper box, with no notice, while Whisper in New Tab is off, and
-  -- inside lockdown, where the link is a secret.
-  if ns.HeldAction() == "whisper" and (not ns.db.whisperTab or C_ChatInfo.InChatMessagingLockdown()) then
-    return
-  end
+local function OnItemRef(link, _, button)
+  if button ~= "LeftButton" or ns.HeldAction() == "whisper" then return end
 
   -- The action is picked before the link is read, because inside restricted content the link is a secret
   -- that cannot be pattern matched, and PickAction refuses there.
@@ -40,16 +58,18 @@ local function OnItemRef(link, _, button, chatFrame)
   if not ns.CanAccess(link) or type(link) ~= "string" then return end
 
   local name = PlayerNameFromLink(link)
-  if not name then return end
-
-  if action == "whisper" then
-    ns.WhisperInTab(name, chatFrame)
-  else
+  if name then
     ns.RunAction(action, name)
+    return
+  end
+
+  local bnetAccountID = BNetAccountFromLink(link)
+  if bnetAccountID and not BNIsSelf(bnetAccountID) then
+    ns.RunBNetAccountAction(action, bnetAccountID)
   end
 end
 
--- Target and focus frames ------------------------------------------------------------------------
+-- Target frame -----------------------------------------------------------------------------------
 
 -- Unit comparison has restrictions of its own, apart from the chat lockdown: the client refuses a
 -- comparison it does not permit and returns a secret for a restricted one, so both are asked before
@@ -59,6 +79,12 @@ local function IsOtherPlayer(unit)
   if not C_Secrets.CanCompareUnitTokens(unit, "player") then return false end
   if C_Secrets.ShouldUnitComparisonBeSecret(unit, "player") then return false end
   return not UnitIsUnit(unit, "player")
+end
+
+-- The name the cover links while the Whisper key is held over the frame.
+local function UnitFrameWhisperName(frame)
+  local unit = frame.unit
+  if unit and IsOtherPlayer(unit) then return ns.UnitFullName(unit) end
 end
 
 local function OnUnitFrameClick(frame, button)
@@ -80,45 +106,117 @@ local function OnUnitFrameClick(frame, button)
   ns.RunAction(action, ns.UnitFullName(unit), UnitInAnyGroup(unit, LE_PARTY_CATEGORY_HOME))
 end
 
--- Party and raid frames are left out: everyone on them is already in the group, and a modifier-click there
--- is Blizzard's click casting.
-local function HookUnitFrames()
-  for _, frame in ipairs({ TargetFrame, TargetFrame.totFrame, FocusFrame, FocusFrame.totFrame }) do
-    frame:HookScript("OnClick", OnUnitFrameClick)
-  end
+-- Focus, target of target, party and raid frames are left out. TargetFrame.totFrame is a child of TargetFrame
+-- that overlaps its bottom corner, so it is excluded from TargetFrame's whisper surface.
+local function HookTargetFrame()
+  if not TargetFrame then return end
+
+  TargetFrame:HookScript("OnClick", OnUnitFrameClick)
+  ns.AddWhisperSurface(TargetFrame, UnitFrameWhisperName)
+  if TargetFrame.totFrame then ns.ExcludeWhisperRegion(TargetFrame.totFrame) end
 end
 
 -- Scrolling lists --------------------------------------------------------------------------------
 
 -- Rows are pooled and re-initialised as the list scrolls, so the wrapper goes on the rows the scroll box
--- already holds and then on each row as it is handed out. The friends list also hands out plain Frame rows
--- (dividers and pending invites, Camelot/FriendsFrame.xml), which have no OnClick to hook and would raise
--- if asked to.
-local function AttachListClick(scrollBox, script, handler)
-  local function HookRow(frame)
-    if frame:HasScript(script) then HookScriptOnce(frame, script, handler) end
+-- already holds and then on each row as it is handed out, and each row becomes a whisper surface clipped to
+-- the scroll box. Lists also hand out plain Frame rows (dividers, spacers and headers), which may have no
+-- OnClick to hook and whose resolver returns nil. A list whose clicks arrive another way passes no script.
+local function AttachList(scrollBox, whisperName, script, handler)
+  if not scrollBox then return end
+
+  local function PrepareRow(frame)
+    if script and frame:HasScript(script) then HookScriptOnce(frame, script, handler) end
+    ns.AddWhisperSurface(frame, whisperName, scrollBox)
   end
 
-  scrollBox:ForEachFrame(HookRow)
-  ScrollUtil.AddInitializedFrameCallback(scrollBox, function(_, frame) HookRow(frame) end, ns)
+  if scrollBox:HasView() then scrollBox:ForEachFrame(PrepareRow) end
+  ScrollUtil.AddInitializedFrameCallback(scrollBox, function(_, frame) PrepareRow(frame) end, ns)
+end
+
+-- Modern Social UI friends list (SocialUIFrame.FriendsList.ScrollBox). InitializeCardButton replaces OnClick on
+-- every refresh (FriendsListTemplates.lua), so OnMouseUp with upInside survives recycling.
+local function SocialFriendWhisperName(frame)
+  local data = frame.elementData
+  local info = data and data.accountInfo
+  if not info or not info.bnetAccountID then return nil end
+
+  return BNetWhisperTarget(C_BattleNet.GetAccountInfoByID(info.bnetAccountID) or info)
+end
+
+local function OnSocialFriendMouseUp(frame, button, upInside)
+  if button ~= "LeftButton" or not upInside then return end
+
+  local data = frame.elementData
+  local info = data and data.accountInfo
+  if not info or not info.bnetAccountID then return end
+
+  local action = ns.PickAction()
+  if not action then return end
+
+  ns.RunBNetAccountAction(action, info.bnetAccountID)
+end
+
+-- Legacy friends list (FriendsListFrame.ScrollBox).
+local function FriendWhisperName(frame)
+  if frame.buttonType == FRIENDS_BUTTON_TYPE_WOW then
+    local info = C_FriendList.GetFriendInfoByIndex(frame.id)
+    return info and AccessibleName(info.name)
+  elseif frame.buttonType == FRIENDS_BUTTON_TYPE_BNET then
+    return BNetWhisperTarget(C_BattleNet.GetFriendAccountInfo(frame.id))
+  end
 end
 
 local function OnFriendsListClick(frame, button)
   if button ~= "LeftButton" then return end
+  if frame.buttonType ~= FRIENDS_BUTTON_TYPE_WOW and frame.buttonType ~= FRIENDS_BUTTON_TYPE_BNET then return end
 
   local action = ns.PickAction()
   if not action then return end
 
   if frame.buttonType == FRIENDS_BUTTON_TYPE_WOW then
+    if action ~= "invite" then return end
     local info = C_FriendList.GetFriendInfoByIndex(frame.id)
-    if info and info.name then ns.RunAction(action, info.name) end
+    local name = info and AccessibleName(info.name)
+    if name then ns.RunAction(action, name) end
   elseif frame.buttonType == FRIENDS_BUTTON_TYPE_BNET then
     ns.RunBNetAction(action, frame.id)
   end
 end
 
--- Who rows register RightButtonUp only (WhoList.xml), so a left click never reaches OnClick. Mouse-up
--- still fires for it, and upInside keeps a press dragged off the row from counting as a click.
+-- Recent Allies (both SocialUIFrame.RecentAlliesList and legacy RecentAlliesFrame.List). Both views replace
+-- OnClick in their row initializer (Blizzard_RecentAlliesTemplates.lua), so OnMouseUp with upInside survives.
+local function RecentAllyWhisperName(frame)
+  local data = frame.elementData
+  return data and data.characterData and AccessibleName(data.characterData.fullName)
+end
+
+local function OnRecentAllyMouseUp(frame, button, upInside)
+  if button ~= "LeftButton" or not upInside then return end
+
+  local data = frame.elementData
+  if not data or not data.characterData then return end
+
+  local action = ns.PickAction()
+  if not action then return end
+
+  local name = AccessibleName(data.characterData.fullName)
+  if name then ns.RunAction(action, name) end
+end
+
+local function IsSelfName(name)
+  local myName = ns.UnitFullName("player")
+  return name == myName or name == GetUnitName("player")
+end
+
+local function WhoWhisperName(frame)
+  local info = frame.index and C_FriendList.GetWhoInfo(frame.index)
+  local name = info and AccessibleName(info.fullName)
+  if name and not IsSelfName(name) then return name end
+end
+
+-- Who rows register RightButtonUp only (WhoList.xml) and overwrite OnClick on every pass (WhoList.lua), so
+-- OnMouseUp with upInside catches left clicks and survives recycling.
 local function OnWhoListMouseUp(frame, button, upInside)
   if button ~= "LeftButton" or not upInside or not frame.index then return end
 
@@ -126,17 +224,25 @@ local function OnWhoListMouseUp(frame, button, upInside)
   if not action then return end
 
   local info = C_FriendList.GetWhoInfo(frame.index)
-  if info and info.fullName then ns.RunAction(action, info.fullName) end
+  local name = info and AccessibleName(info.fullName)
+  if name and not IsSelfName(name) then ns.RunAction(action, name) end
+end
+
+local function BrowseWhisperName(frame)
+  if frame.isDelisted or frame.hasSelf or not frame.resultID then return nil end
+
+  local info = C_LFGList.GetSearchResultInfo(frame.resultID)
+  return info and AccessibleName(info.leaderName)
 end
 
 local function OnBrowseEntryClick(frame, button)
-  if button ~= "LeftButton" or frame.isDelisted or frame.hasSelf then return end
+  if button ~= "LeftButton" or frame.isDelisted or frame.hasSelf or not frame.resultID then return end
 
   local action = ns.PickAction()
   if not action then return end
 
   local info = C_LFGList.GetSearchResultInfo(frame.resultID)
-  local leader = info and info.leaderName
+  local leader = info and AccessibleName(info.leaderName)
   if not leader then return end
   if action ~= "invite" then
     ns.RunAction(action, leader)
@@ -158,22 +264,62 @@ local function OnBrowseEntryClick(frame, button)
   end
 end
 
--- A Battle.net community lists accounts, whose names may be Kstrings that Blizzard only ever hands to
--- SendBNetTell (UnitPopupSharedButtonMixins.lua, the whisper button). The selected club tells them apart,
--- the same lookup Blizzard's own member click makes, and those members keep the default click.
+-- A Battle.net community lists accounts rather than characters, so whispers use a Battle.net link and invites
+-- resolve through their Battle.net account ID. Guilds and character communities use the character name.
 local function IsBattleNetClub(memberList)
-  local clubInfo = memberList:GetSelectedClubInfo()
+  local clubInfo = memberList and memberList:GetSelectedClubInfo()
   return clubInfo ~= nil and clubInfo.clubType == Enum.ClubType.BattleNet
 end
 
-local function OnGuildMemberClick(memberList, entry, button)
-  if button ~= "LeftButton" then return end
-
-  local action = ns.PickAction()
-  if not action or IsBattleNetClub(memberList) then return end
+local function GuildWhisperName(entry)
+  if entry.isInvitation or not entry.GetMemberInfo then return nil end
 
   local info = entry:GetMemberInfo()
-  if info and info.name then ns.RunAction(action, info.name) end
+  if not info or info.isSelf then return nil end
+
+  local name = AccessibleName(info.name)
+  if not name then return nil end
+  if IsBattleNetClub(entry:GetMemberList()) then
+    if info.bnetAccountId and ns.CanAccess(info.bnetAccountId) then
+      return name, info.bnetAccountId
+    end
+    return nil
+  end
+  return name
+end
+
+local function OnGuildMemberClick(memberList, entry, button)
+  if button ~= "LeftButton" or not entry or entry.isInvitation then return end
+
+  local info = entry:GetMemberInfo()
+  if not info or info.isSelf then return end
+
+  local action = ns.PickAction()
+  if not action then return end
+
+  if IsBattleNetClub(memberList) then
+    if info.bnetAccountId and ns.CanAccess(info.bnetAccountId) then
+      ns.RunBNetAccountAction(action, info.bnetAccountId)
+    end
+    return
+  end
+
+  local name = AccessibleName(info.name)
+  if name then ns.RunAction(action, name) end
+end
+
+local function ApplicantWhisperName(entry)
+  return entry.Info and AccessibleName(entry.Info.name)
+end
+
+local function OnApplicantMouseUp(entry, button, upInside)
+  if button ~= "LeftButton" or not upInside or not entry.Info then return end
+
+  local action = ns.PickAction()
+  if not action then return end
+
+  local name = AccessibleName(entry.Info.name)
+  if name then ns.RunAction(action, name) end
 end
 
 -- Install ----------------------------------------------------------------------------------------
@@ -181,21 +327,48 @@ end
 -- Hooks go in at file load rather than login, so no frame the client sets up in between is missed.
 hooksecurefunc("SetItemRef", OnItemRef)
 
-HookUnitFrames()
+HookTargetFrame()
 
--- The friends list rows keep the OnClick their template declares, so one wrapper per row survives.
+-- Modern Social UI (Friends and Recent Allies tabs).
+EventUtil.ContinueOnAddOnLoaded("Blizzard_SocialUI", function()
+  if not SocialUIFrame then return end
+  if SocialUIFrame.FriendsList then
+    AttachList(SocialUIFrame.FriendsList.ScrollBox, SocialFriendWhisperName, "OnMouseUp", OnSocialFriendMouseUp)
+  end
+  if SocialUIFrame.RecentAlliesList then
+    AttachList(SocialUIFrame.RecentAlliesList.ScrollBox, RecentAllyWhisperName, "OnMouseUp", OnRecentAllyMouseUp)
+  end
+end)
+
+-- Legacy FriendsFrame (Friends and Recent Allies tabs).
 EventUtil.ContinueOnAddOnLoaded("Blizzard_FriendsFrame", function()
-  AttachListClick(FriendsListFrame.ScrollBox, "OnClick", OnFriendsListClick)
+  if FriendsListFrame then
+    AttachList(FriendsListFrame.ScrollBox, FriendWhisperName, "OnClick", OnFriendsListClick)
+  end
+  if RecentAlliesFrame and RecentAlliesFrame.List then
+    AttachList(RecentAlliesFrame.List.ScrollBox, RecentAllyWhisperName, "OnMouseUp", OnRecentAllyMouseUp)
+  end
 end)
 
--- The who row initialiser calls SetScript("OnClick") on every pass but leaves OnMouseUp alone, so one
--- wrapper per row survives there too. Browse rows bind their click through a global entry point.
+-- Group Finder (Browse and Who tabs). Browse rows bind their click through a global entry point.
 EventUtil.ContinueOnAddOnLoaded("Blizzard_GroupFinder_VanillaStyle", function()
-  AttachListClick(LFGWhoListFrame.ScrollBox, "OnMouseUp", OnWhoListMouseUp)
-  hooksecurefunc("LFGBrowseSearchEntry_OnClick", OnBrowseEntryClick)
+  if LFGWhoListFrame then
+    AttachList(LFGWhoListFrame.ScrollBox, WhoWhisperName, "OnMouseUp", OnWhoListMouseUp)
+  end
+  if LFGBrowseFrame then
+    AttachList(LFGBrowseFrame.ScrollBox, BrowseWhisperName)
+    hooksecurefunc("LFGBrowseSearchEntry_OnClick", OnBrowseEntryClick)
+  end
 end)
 
--- The guild roster is the Communities member list, and every row click funnels through one call.
+-- Guild and Community rosters share CommunitiesFrame.MemberList, and every row click funnels through one call.
 EventUtil.ContinueOnAddOnLoaded("Blizzard_Communities", function()
-  hooksecurefunc(CommunitiesFrame.MemberList, "OnClubMemberButtonClicked", OnGuildMemberClick)
+  if not CommunitiesFrame then return end
+  if CommunitiesFrame.MemberList then
+    AttachList(CommunitiesFrame.MemberList.ScrollBox, GuildWhisperName)
+    hooksecurefunc(CommunitiesFrame.MemberList, "OnClubMemberButtonClicked", OnGuildMemberClick)
+  end
+  if CommunitiesFrame.ApplicantList then
+    AttachList(CommunitiesFrame.ApplicantList.ScrollBox, ApplicantWhisperName, "OnMouseUp", OnApplicantMouseUp)
+  end
 end)
