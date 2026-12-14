@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/miyankooo/SocialShortcuts/compare/v3.0.0...v3.0.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* guard secret Group Finder fields during chat messaging lockdown ([fc62756](https://github.com/miyankooo/SocialShortcuts/commit/fc62756d28a84acc0d3c3c677156209877534731))
+
 ## [3.0.0](https://github.com/miyankooo/SocialShortcuts/compare/v2.2.0...v3.0.0) (2026-12-04)
 
 
