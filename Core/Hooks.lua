@@ -18,7 +18,7 @@ end
 -- has a character whisper target (ChatFrameUtil.GetCharacterWhisperTargetIfTitleFriend), whisper their character
 -- directly; otherwise use their Battle.net account link.
 local function BNetWhisperTarget(info)
-  if not info or not info.bnetAccountID or not ns.CanAccess(info.bnetAccountID) then return nil end
+  if not info or not ns.CanAccess(info.bnetAccountID) or not info.bnetAccountID then return nil end
 
   if info.friendLevel == Enum.BattleNetFriendLevel.Title then
     local target = AccessibleName(C_BattleNet.GetDefaultTitleWhisperTarget(info.bnetAccountID))
@@ -228,26 +228,36 @@ local function OnWhoListMouseUp(frame, button, upInside)
   if name and not IsSelfName(name) then ns.RunAction(action, name) end
 end
 
-local function BrowseWhisperName(frame)
-  if frame.isDelisted or frame.hasSelf or not frame.resultID then return nil end
+-- Query fresh listing info with access checks because GetSearchResultInfo leaves secret booleans on Browse rows during lockdown.
+local function BrowseResultInfo(frame)
+  if not ns.CanAccess(frame.resultID) or not frame.resultID then return nil end
 
   local info = C_LFGList.GetSearchResultInfo(frame.resultID)
+  if not info then return nil end
+  if not ns.CanAccess(info.isDelisted) or info.isDelisted then return nil end
+  if not ns.CanAccess(info.hasSelf) or info.hasSelf then return nil end
+  return info
+end
+
+local function BrowseWhisperName(frame)
+  local info = BrowseResultInfo(frame)
   return info and AccessibleName(info.leaderName)
 end
 
 local function OnBrowseEntryClick(frame, button)
-  if button ~= "LeftButton" or frame.isDelisted or frame.hasSelf or not frame.resultID then return end
+  if button ~= "LeftButton" then return end
 
   local action = ns.PickAction()
   if not action then return end
 
-  local info = C_LFGList.GetSearchResultInfo(frame.resultID)
+  local info = BrowseResultInfo(frame)
   local leader = info and AccessibleName(info.leaderName)
   if not leader then return end
   if action ~= "invite" then
     ns.RunAction(action, leader)
     return
   end
+  if not ns.CanAccess(info.numMembers) or type(info.numMembers) ~= "number" then return end
 
   -- Blizzard's own entry menu offers Invite only on a one-member listing while the player may invite
   -- (Blizzard_LFGVanilla_Browse.lua), and the shortcut runs that same function. Past it, a one-member
@@ -280,7 +290,7 @@ local function GuildWhisperName(entry)
   local name = AccessibleName(info.name)
   if not name then return nil end
   if IsBattleNetClub(entry:GetMemberList()) then
-    if info.bnetAccountId and ns.CanAccess(info.bnetAccountId) then
+    if ns.CanAccess(info.bnetAccountId) and info.bnetAccountId then
       return name, info.bnetAccountId
     end
     return nil
@@ -298,7 +308,7 @@ local function OnGuildMemberClick(memberList, entry, button)
   if not action then return end
 
   if IsBattleNetClub(memberList) then
-    if info.bnetAccountId and ns.CanAccess(info.bnetAccountId) then
+    if ns.CanAccess(info.bnetAccountId) and info.bnetAccountId then
       ns.RunBNetAccountAction(action, info.bnetAccountId)
     end
     return

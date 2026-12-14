@@ -121,7 +121,7 @@ end
 
 local function ScreenRect(frame, coverScale)
   local left, bottom, width, height = frame:GetRect()
-  if not left or not ns.CanAccess(left) then return nil end
+  if not ns.CanAccess(left) or not left then return nil end
 
   local scale = frame:GetEffectiveScale() / coverScale
   local scaledLeft, scaledBottom = left * scale, bottom * scale
@@ -230,7 +230,7 @@ local function Track()
   local name, accountID
   if surface and surface:IsVisible() then name, accountID = surfaces[surface].resolve(surface) end
   if not ns.CanAccess(name) or type(name) ~= "string" or name == "" then name = nil end
-  if accountID ~= nil and not ns.CanAccess(accountID) then name = nil end
+  if not ns.CanAccess(accountID) then name = nil end
   if not (name and ShowCover(surface, name, accountID)) then HideCover() end
 end
 
