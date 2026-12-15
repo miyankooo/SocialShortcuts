@@ -4,15 +4,15 @@
 
 Whisper, invite, ask to join or befriend a player with one modifier-click on their name.
 
-- **Hold** a modifier key
-- **Click** a player's name
-- **Whisper, invite or befriend** them, no right-click menu
+- Hold a modifier key
+- Click a player's name
+- Whisper, invite or befriend them, no right-click menu
 
 ## Why use it
 
-- **Skip the right-click menu** for the social actions you use most.
-- **Works wherever names show.** Chat, target frame, friends list, Recent Allies, guild and community rosters, Group Finder and Who list.
-- **Invite does the right thing.** It invites, suggests the player to your leader, or asks to join, as the game's own menu does.
+- Skip the right-click menu for the social actions you use most.
+- Works wherever names show. Chat, target frame, friends list, Recent Allies, guild and community rosters, Group Finder and Who list.
+- Invite does the right thing. It invites, suggests the player to your leader, or asks to join, as the game's own menu does.
 
 ## Features
 
@@ -31,8 +31,8 @@ Whisper, invite, ask to join or befriend a player with one modifier-click on the
 
 ## Starting keys
 
-- **macOS:** Option whispers, Control adds a WoW Friend, Command invites
-- **Windows:** Ctrl whispers, Alt invites. Add WoW Friend starts on None
+- macOS: Option whispers, Control adds a WoW Friend, Command invites
+- Windows: Ctrl whispers, Alt invites. Add WoW Friend starts on None
 
 ## Commands
 
