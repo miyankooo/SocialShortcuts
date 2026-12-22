@@ -1,5 +1,3 @@
-<img src="https://raw.githubusercontent.com/miyankooo/SocialShortcuts/main/.github/icon.png" width="64" height="64" alt="">
-
 # Social Shortcuts
 
 Whisper, invite, ask to join or befriend a player with one modifier-click on their name.
