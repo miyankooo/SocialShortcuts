@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.0](https://github.com/miyankooo/SocialShortcuts/compare/v3.0.1...v3.1.0) (2027-01-01)
+
+
+### Features
+
+* the settings light up on hover, a click on a row ticks it and the addon menu entry has a tooltip ([8ddf8be](https://github.com/miyankooo/SocialShortcuts/commit/8ddf8be7bed01ab60e3bc6f10dcc3e1964044395))
+
 ## [3.0.1](https://github.com/miyankooo/SocialShortcuts/compare/v3.0.0...v3.0.1) (2026-12-14)
 
 
