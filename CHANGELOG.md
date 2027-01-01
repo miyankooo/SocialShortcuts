@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.0](https://github.com/miyankooo/SocialShortcuts/compare/v3.1.0...v3.2.0) (2027-01-01)
+
+
+### Features
+
+* the settings are a page of the game's own settings list, and picking Command frees it on macOS ([c983d2b](https://github.com/miyankooo/SocialShortcuts/commit/c983d2b552ad4bc95191ac03a05598c5256de40e))
+
 ## [3.1.0](https://github.com/miyankooo/SocialShortcuts/compare/v3.0.1...v3.1.0) (2027-01-01)
 
 
