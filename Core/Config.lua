@@ -33,15 +33,15 @@ local knownTokens = tInvert(ns.modifierOrder)
 ns.actions = {
   {
     key = "whisper", label = WHISPER, verb = "whisper",
-    help = "Open the chat box ready to whisper the clicked player.",
+    help = "Hold this key and left-click a player's name or frame to whisper them.",
   },
   {
     key = "friend", label = ADD_WOW_FRIEND, verb = "add as a WoW Friend",
-    help = "Send your target a WoW Friend request. The game asks you to confirm it.",
+    help = "Hold this key and left-click your target's frame to send a WoW Friend request. The game asks you to confirm it.",
   },
   {
     key = "invite", label = PARTY_INVITE, verb = "invite",
-    help = "Invite the clicked player to your group. In a group you don't lead, it suggests them to your leader instead.",
+    help = "Hold this key and left-click a player's name or frame to invite them. In a group you don't lead, it suggests them to your leader instead.",
   },
 }
 
@@ -64,16 +64,15 @@ function ns.IsCommandFree()
   return not isMac or not C_CVar.GetCVarBool(COMMAND_RIGHT_CLICK)
 end
 
--- What to do while the option blocks Command: the settings grey Command out with this line, and the replayed
--- welcome line ends with it while Command is bound.
+-- What to do while the option blocks Command: the settings show this line in the key's tooltip, and the
+-- replayed welcome line ends with it while Command is bound.
 function ns.CommandBlockedLine()
   return "Turn off " .. MAC_USE_COMMAND_LEFT_CLICK_AS_RIGHT_CLICK .. " in " .. MAC_SETTINGS_LABEL .. " to use Command."
 end
 
--- The Mac defaults bind Command, so the first load and the Defaults button turn the option off. After that
--- the game's own checkbox decides, and the settings grey Command out while it is on. Returns the note for
--- the chat line when it had to change the option, so the user learns why Command-click stopped
--- right-clicking. The write is a plain C_CVar call: Blizzard's settings panel picks up script CVar changes
+-- The Mac defaults bind Command, so the first load and every pick of Command turn the option off. After that
+-- the game's own checkbox decides. Returns the note for the chat line when it had to change the option, so the
+-- user learns why Command-click stopped right-clicking. The write is a plain C_CVar call: Blizzard's settings panel picks up script CVar changes
 -- through securecallfunction (Blizzard_SettingsPanel.lua), so its own state never runs under addon taint.
 function ns.FreeCommandKey()
   if ns.IsCommandFree() then return nil end
