@@ -83,8 +83,15 @@ local function BuildPanel(introText, restoreDefaults)
   panel.intro = CreateText(panel, GameFontHighlight)
   panel.intro:SetPoint("TOPLEFT", LABEL_X, INTRO_Y)
   panel.intro:SetPoint("TOPRIGHT", -LABEL_X, INTRO_Y)
+  panel.intro:SetSpacing(4)
   panel.intro:SetText(introText)
   return panel
+end
+
+-- Blizzard's row highlight while the row or its control is hovered. A checkbox brings its own.
+local function HighlightRow(row, hovered)
+  hovered:HookScript("OnEnter", function() row.highlight:Show() end)
+  hovered:HookScript("OnLeave", function() row.highlight:Hide() end)
 end
 
 -- One row under the one above it, as wide as the page, its label in GameFontNormal from x 37 to the row's
@@ -96,6 +103,13 @@ local function AddRow(panel, above, label, fillTooltip)
   row:SetPoint("TOPRIGHT", above, "BOTTOMRIGHT", 0, -ROW_SPACING)
   row:EnableMouse(true)
   AttachTooltip(row, fillTooltip)
+  -- HoverBackgroundTemplate's own colour and edges (Blizzard_SettingControls.xml:4-10).
+  row.highlight = row:CreateTexture(nil, "BACKGROUND")
+  row.highlight:SetColorTexture(1, 1, 1, 0.1)
+  row.highlight:SetPoint("TOPLEFT", -10, 0)
+  row.highlight:SetPoint("BOTTOMRIGHT", -5, 0)
+  row.highlight:Hide()
+  HighlightRow(row, row)
   local text = CreateText(row, GameFontNormal)
   text:SetPoint("LEFT", LABEL_X, 0)
   text:SetPoint("RIGHT", row, "CENTER", -85, 0)
@@ -104,8 +118,7 @@ local function AddRow(panel, above, label, fillTooltip)
 end
 
 -- One section per action, headed as Blizzard's settings list heads a group (SettingsListSectionHeaderTemplate,
--- Blizzard_SettingControls.xml:12-20): a 45 px slot, its title in GameFontHighlightLarge at 7, -16. The page's
--- own divider runs under the title, 8 below it as under the page title.
+-- Blizzard_SettingControls.xml:12-20): a 45 px slot, its title in GameFontHighlightLarge at 7, -16.
 local function AddSection(panel, above, title)
   local inset = above == panel.intro and LABEL_X or 0
   local header = CreateFrame("Frame", nil, panel)
@@ -116,9 +129,6 @@ local function AddSection(panel, above, title)
   text:SetJustifyH("LEFT")
   text:SetPoint("TOPLEFT", 7, -16)
   text:SetText(title)
-  local divider = header:CreateTexture(nil, "ARTWORK")
-  divider:SetAtlas("Options_HorizontalDivider", true)
-  divider:SetPoint("TOP", 0, -40)
   return header
 end
 
@@ -159,6 +169,7 @@ local function AddKeyRow(panel, above, action)
     GameTooltip:Show()
   end)
   dropdown:HookScript("OnLeave", GameTooltip_Hide)
+  HighlightRow(row, dropdown)
   dropdown:SetupMenu(function(_, rootDescription)
     for _, token in ipairs(ns.modifierOrder) do
       local radio = rootDescription:CreateRadio(ns.modifierLabel[token],
@@ -198,8 +209,12 @@ local function AddOptionRow(panel, above, option)
   checkbox:SetPoint("LEFT", row, "CENTER", CONTROL_X, 0)
   checkbox:Init(option.get(), function() fillTooltip(SettingsTooltip) end)
   checkbox:RegisterCallback(SettingsCheckboxMixin.Event.OnValueChanged, function(_, checked)
+    PlaySound(checked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
     option.set(checked)
   end, row)
+  row:SetScript("OnMouseUp", function()
+    if checkbox:IsEnabled() then checkbox:Click() end
+  end)
   checkboxes[checkbox] = option
   return row
 end
@@ -264,5 +279,18 @@ SlashCmdList.SOCIALSHORTCUTS = function(message)
   end
 end
 
--- The Addon Compartment entry point named in the toc.
+-- Addon Compartment entry points named in the toc.
 SocialShortcuts_CompartmentClick = ns.OpenSettings
+
+function SocialShortcuts_CompartmentEnter(_, menuButton)
+  GameTooltip:SetOwner(menuButton, "ANCHOR_LEFT")
+  GameTooltip_SetTitle(GameTooltip, ns.title)
+  for _, action in ipairs(ns.actions) do
+    GameTooltip_AddColoredDoubleLine(GameTooltip, action.label, ns.modifierLabel[ns.db[action.key]],
+      HIGHLIGHT_FONT_COLOR, HIGHLIGHT_FONT_COLOR)
+  end
+  GameTooltip_AddInstructionLine(GameTooltip, "Click to open the settings.")
+  GameTooltip:Show()
+end
+
+SocialShortcuts_CompartmentLeave = GameTooltip_Hide
